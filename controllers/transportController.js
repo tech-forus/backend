@@ -648,10 +648,21 @@ export const addTiedUpCompany = async (req, res) => {
 
 export const getTiedUpCompanies = async (req, res) => {
   try {
-    const userid = await req.query;
-    const data = await usertransporterrelationshipModel.findOne({
-      customerID: userid,
-    });
+    const { customerID } = req.query;
+
+    if (!customerID) {
+      return res.status(400).json({
+        success: false,
+        message: "customerID is required",
+      });
+    }
+
+    // Use .find() to get ALL tied-up companies for this customer
+    const data = await usertransporterrelationshipModel
+      .find({ customerID })
+      .populate("transporterId", "companyName email phone gstNo address")
+      .lean();
+
     return res.status(200).json({
       success: true,
       message: "Tied up companies fetched successfully",
@@ -668,11 +679,41 @@ export const getTiedUpCompanies = async (req, res) => {
 
 export const getTransporters = async (req, res) => {
   try {
-    const { search } = req.query;
+    const { search, customerID } = req.query;
     if (!search || typeof search !== "string" || !search.trim()) {
       return res.status(400).json([]);
     }
+
     const regex = new RegExp("^" + search, "i");
+
+    // If customerID is provided, filter to only show tied-up transporters
+    if (customerID) {
+      // Get all transporter IDs tied to this customer
+      const tiedUpRelationships = await usertransporterrelationshipModel
+        .find({ customerID })
+        .select("transporterId")
+        .lean();
+
+      if (tiedUpRelationships.length === 0) {
+        return res.json([]);
+      }
+
+      // Extract transporter IDs
+      const transporterIds = tiedUpRelationships.map((rel) => rel.transporterId);
+
+      // Search within customer's tied-up transporters
+      const companies = await transporterModel
+        .find({
+          _id: { $in: transporterIds },
+          companyName: { $regex: regex },
+        })
+        .limit(10)
+        .select("companyName");
+
+      return res.json(companies.map((c) => c.companyName));
+    }
+
+    // If no customerID, search all transporters (fallback for admin or onboarding)
     const companies = await transporterModel
       .find({ companyName: { $regex: regex } })
       .limit(10)
@@ -686,15 +727,51 @@ export const getTransporters = async (req, res) => {
 
 export const getAllTransporters = async (req, res) => {
   try {
+    const { customerID } = req.query;
+
+    // If customerID is provided, filter to only show tied-up transporters
+    if (customerID) {
+      // Get all transporter IDs tied to this customer
+      const tiedUpRelationships = await usertransporterrelationshipModel
+        .find({ customerID })
+        .select("transporterId")
+        .lean();
+
+      if (tiedUpRelationships.length === 0) {
+        return res.status(200).json({
+          success: true,
+          message: "No transporters found for this customer",
+          data: [],
+        });
+      }
+
+      // Extract transporter IDs
+      const transporterIds = tiedUpRelationships.map((rel) => rel.transporterId);
+
+      // Fetch the transporter details
+      const transporters = await transporterModel
+        .find({ _id: { $in: transporterIds } })
+        .select("-password -servicableZones -service");
+
+      return res.status(200).json({
+        success: true,
+        message: "Transporters fetched successfully",
+        data: transporters,
+      });
+    }
+
+    // If no customerID provided, return all transporters (fallback for admin)
     const transporters = await transporterModel
       .find()
       .select("-password -servicableZones -service");
+
     if (transporters.length === 0) {
       return res.status(404).json({
         success: false,
         message: "No transporters found",
       });
     }
+
     return res.status(200).json({
       success: true,
       message: "Transporters fetched successfully",
