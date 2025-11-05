@@ -10,6 +10,7 @@ import ratingModel from "../model/ratingModel.js";
 import PackingList from "../model/packingModel.js"; // Make sure model is imported
 import haversineDistanceKm from "../src/utils/haversine.js";
 import pinMap from "../src/utils/pincodeMap.js";
+import xlsx from "xlsx";
 
 dotenv.config();
 
@@ -528,10 +529,44 @@ export const calculatePrice = async (req, res) => {
   }
 };
 
+export const getTemporaryTransporters = async (req, res) => {
+  try {
+    const customerID = req.customer?._id;
+    if (!customerID) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized - customer not found"
+      });
+    }
+
+    const temporaryTransporters = await temporaryTransporterModel
+      .find({ customerID })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      data: temporaryTransporters
+    });
+  } catch (error) {
+    console.error("Error fetching temporary transporters:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching temporary transporters"
+    });
+  }
+};
+
 export const addTiedUpCompany = async (req, res) => {
   try {
+    console.log("Request body:", req.body);
+    console.log("Request file:", req.file);
+
+    // Extract data from request
     const {
       customerID,
+      companyName,
+      priceRate,
       vendorCode,
       vendorPhone,
       vendorEmail,
@@ -541,107 +576,146 @@ export const addTiedUpCompany = async (req, res) => {
       state,
       pincode,
       rating,
-      companyName,
-      priceRate,
-      priceChart,
     } = req.body;
-    if (
-      (!customerID,
-      !vendorCode,
-      !vendorPhone,
-      !vendorEmail,
-      !gstNo,
-      !mode,
-      !address,
-      !state,
-      !pincode,
-      !rating,
-      !companyName,
-      !priceRate,
-      !priceChart)
-    ) {
+
+    // Validate required fields (matching frontend error message)
+    if (!customerID || !companyName || !priceRate || !req.file) {
       return res.status(400).json({
         success: false,
-        message:
-          "customerID, companyName, priceRate and priceChart file are all required",
+        message: "customerID, companyName, priceRate and priceChart file are all required",
       });
     }
 
-    const companyId = await transporterModel.findOne({ companyName: companyName });
-    if (!companyId) {
-      const tempData = new temporaryTransporterModel({
+    // Parse priceRate if it's a string (from multipart form-data)
+    let parsedPriceRate;
+    try {
+      parsedPriceRate = typeof priceRate === 'string' ? JSON.parse(priceRate) : priceRate;
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid priceRate format. Must be valid JSON.",
+      });
+    }
+
+    // Parse the Excel file to get priceChart
+    let priceChart;
+    try {
+      const workbook = xlsx.read(req.file.buffer, { type: 'buffer' });
+      const sheetName = workbook.SheetNames[0];
+      const rows = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
+
+      // Convert rows to priceChart object format
+      // Expected format: { "fromPincode": { "zoneA": price, "zoneB": price, ... }, ... }
+      priceChart = {};
+      rows.forEach(row => {
+        const fromPincode = String(row.fromPincode || row.FromPincode || row.from_pincode || '');
+        if (fromPincode) {
+          if (!priceChart[fromPincode]) {
+            priceChart[fromPincode] = {};
+          }
+          // Add all zone columns (e.g., A, B, C, etc.)
+          Object.keys(row).forEach(key => {
+            if (key !== 'fromPincode' && key !== 'FromPincode' && key !== 'from_pincode') {
+              const zoneName = String(key).toUpperCase();
+              const price = Number(row[key]) || 0;
+              if (price > 0) {
+                priceChart[fromPincode][zoneName] = price;
+              }
+            }
+          });
+        }
+      });
+
+      console.log("Parsed priceChart:", JSON.stringify(priceChart, null, 2));
+    } catch (error) {
+      console.error("Error parsing Excel file:", error);
+      return res.status(400).json({
+        success: false,
+        message: "Invalid priceChart file format. Please upload a valid Excel file.",
+      });
+    }
+
+    // Check if transporter exists
+    const existingTransporter = await transporterModel.findOne({ companyName: companyName });
+
+    if (!existingTransporter) {
+      // Company doesn't exist - save to temporary transporters for admin verification
+      const tempData = await new temporaryTransporterModel({
         customerID: customerID,
         companyName: companyName,
-        vendorCode: vendorCode,
-        vendorPhone: vendorPhone,
-        vendorEmail: vendorEmail,
-        gstNo: gstNo,
-        mode: mode,
-        address: address,
-        state: state,
-        pincode: pincode,
+        vendorCode: vendorCode || "N/A",
+        vendorPhone: vendorPhone || 0,
+        vendorEmail: vendorEmail || "N/A",
+        gstNo: gstNo || "N/A",
+        mode: mode || "Surface",
+        address: address || "N/A",
+        state: state || "N/A",
+        pincode: pincode || 0,
         prices: {
-          priceRate: priceRate,
+          priceRate: parsedPriceRate,
           priceChart: priceChart,
         },
       }).save();
-      if (tempData) {
-        return res.status(201).json({
-          success: true,
-          message: "Company added for verification",
-        });
-      }
+
+      return res.status(201).json({
+        success: true,
+        message: "Company added for verification",
+        data: tempData,
+      });
     }
 
+    // Company exists - create relationship
     const newDoc = new usertransporterrelationshipModel({
       customerID: customerID,
-      transporterId: companyId._id,
+      transporterId: existingTransporter._id,
       prices: {
-        vendorCode: vendorCode,
-        vendorPhone: vendorPhone,
-        vendorEmail: vendorEmail,
-        gstNo: gstNo,
-        mode: mode,
-        address: address,
-        state: state,
-        pincode: pincode,
-        priceRate: priceRate,
+        vendorCode: vendorCode || "N/A",
+        vendorPhone: vendorPhone || 0,
+        vendorEmail: vendorEmail || "N/A",
+        gstNo: gstNo || "N/A",
+        mode: mode || "Surface",
+        address: address || "N/A",
+        state: state || "N/A",
+        pincode: pincode || 0,
+        priceRate: parsedPriceRate,
         priceChart: priceChart,
       },
     });
     await newDoc.save();
 
-    const ratingData = await ratingModel.findOne({ companyId: companyId._id });
-    if (!ratingData) {
-      const ratingPayload = {
-        companyId: companyId._id,
-        sum: rating,
-        noofreviews: 1,
-        rating: rating,
-      };
-      await new ratingModel(ratingPayload).save();
-    } else {
-      let ratingSum = ratingData.sum;
-      let ratingReviews = ratingData.noofreviews;
-      ratingSum += rating;
-      ratingReviews += 1;
-      const newRating = ratingSum / ratingReviews;
+    // Update or create rating if provided
+    if (rating) {
+      const ratingData = await ratingModel.findOne({ companyId: existingTransporter._id });
+      if (!ratingData) {
+        const ratingPayload = {
+          companyId: existingTransporter._id,
+          sum: Number(rating),
+          noofreviews: 1,
+          rating: Number(rating),
+        };
+        await new ratingModel(ratingPayload).save();
+      } else {
+        let ratingSum = ratingData.sum + Number(rating);
+        let ratingReviews = ratingData.noofreviews + 1;
+        const newRating = ratingSum / ratingReviews;
 
-      ratingData.sum = ratingSum;
-      ratingData.noofreviews = ratingReviews;
-      ratingData.rating = newRating;
-      await ratingData.save();
+        ratingData.sum = ratingSum;
+        ratingData.noofreviews = ratingReviews;
+        ratingData.rating = newRating;
+        await ratingData.save();
+      }
     }
 
     return res.status(200).json({
       success: true,
       message: "Tied up company added successfully",
+      data: newDoc,
     });
   } catch (err) {
-    console.error(err);
+    console.error("Error in addTiedUpCompany:", err);
     return res.status(500).json({
       success: false,
-      message: "Server error",
+      message: "Server error: " + err.message,
     });
   }
 };
