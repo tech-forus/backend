@@ -557,165 +557,195 @@ export const getTemporaryTransporters = async (req, res) => {
   }
 };
 
-export const addTiedUpCompany = async (req, res) => {
+export const deleteTemporaryTransporter = async (req, res) => {
   try {
-    console.log("Request body:", req.body);
-    console.log("Request file:", req.file);
+    const { id } = req.params;
+    const customerID = req.customer?._id;
 
-    // Extract data from request
-    const {
-      customerID,
-      companyName,
-      priceRate,
-      vendorCode,
-      vendorPhone,
-      vendorEmail,
-      gstNo,
-      mode,
-      address,
-      state,
-      pincode,
-      rating,
-    } = req.body;
+    if (!customerID) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized - customer not found"
+      });
+    }
 
-    // Validate required fields (matching frontend error message)
-    if (!customerID || !companyName || !priceRate || !req.file) {
+    if (!id) {
       return res.status(400).json({
         success: false,
-        message: "customerID, companyName, priceRate and priceChart file are all required",
+        message: "Transporter ID is required"
       });
     }
 
-    // Parse priceRate if it's a string (from multipart form-data)
-    let parsedPriceRate;
-    try {
-      parsedPriceRate = typeof priceRate === 'string' ? JSON.parse(priceRate) : priceRate;
-    } catch (error) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid priceRate format. Must be valid JSON.",
-      });
-    }
-
-    // Parse the Excel file to get priceChart
-    let priceChart;
-    try {
-      const workbook = xlsx.read(req.file.buffer, { type: 'buffer' });
-      const sheetName = workbook.SheetNames[0];
-      const rows = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
-
-      // Convert rows to priceChart object format
-      // Expected format: { "fromPincode": { "zoneA": price, "zoneB": price, ... }, ... }
-      priceChart = {};
-      rows.forEach(row => {
-        const fromPincode = String(row.fromPincode || row.FromPincode || row.from_pincode || '');
-        if (fromPincode) {
-          if (!priceChart[fromPincode]) {
-            priceChart[fromPincode] = {};
-          }
-          // Add all zone columns (e.g., A, B, C, etc.)
-          Object.keys(row).forEach(key => {
-            if (key !== 'fromPincode' && key !== 'FromPincode' && key !== 'from_pincode') {
-              const zoneName = String(key).toUpperCase();
-              const price = Number(row[key]) || 0;
-              if (price > 0) {
-                priceChart[fromPincode][zoneName] = price;
-              }
-            }
-          });
-        }
-      });
-
-      console.log("Parsed priceChart:", JSON.stringify(priceChart, null, 2));
-    } catch (error) {
-      console.error("Error parsing Excel file:", error);
-      return res.status(400).json({
-        success: false,
-        message: "Invalid priceChart file format. Please upload a valid Excel file.",
-      });
-    }
-
-    // Check if transporter exists
-    const existingTransporter = await transporterModel.findOne({ companyName: companyName });
-
-    if (!existingTransporter) {
-      // Company doesn't exist - save to temporary transporters for admin verification
-      const tempData = await new temporaryTransporterModel({
-        customerID: customerID,
-        companyName: companyName,
-        vendorCode: vendorCode || "N/A",
-        vendorPhone: vendorPhone || 0,
-        vendorEmail: vendorEmail || "N/A",
-        gstNo: gstNo || "N/A",
-        mode: mode || "Surface",
-        address: address || "N/A",
-        state: state || "N/A",
-        pincode: pincode || 0,
-        prices: {
-          priceRate: parsedPriceRate,
-          priceChart: priceChart,
-        },
-      }).save();
-
-      return res.status(201).json({
-        success: true,
-        message: "Company added for verification",
-        data: tempData,
-      });
-    }
-
-    // Company exists - create relationship
-    const newDoc = new usertransporterrelationshipModel({
-      customerID: customerID,
-      transporterId: existingTransporter._id,
-      prices: {
-        vendorCode: vendorCode || "N/A",
-        vendorPhone: vendorPhone || 0,
-        vendorEmail: vendorEmail || "N/A",
-        gstNo: gstNo || "N/A",
-        mode: mode || "Surface",
-        address: address || "N/A",
-        state: state || "N/A",
-        pincode: pincode || 0,
-        priceRate: parsedPriceRate,
-        priceChart: priceChart,
-      },
+    // Find and delete the temporary transporter
+    // Verify it belongs to the requesting customer for security
+    const deletedTransporter = await temporaryTransporterModel.findOneAndDelete({
+      _id: id,
+      customerID: customerID
     });
-    await newDoc.save();
 
-    // Update or create rating if provided
-    if (rating) {
-      const ratingData = await ratingModel.findOne({ companyId: existingTransporter._id });
-      if (!ratingData) {
-        const ratingPayload = {
-          companyId: existingTransporter._id,
-          sum: Number(rating),
-          noofreviews: 1,
-          rating: Number(rating),
-        };
-        await new ratingModel(ratingPayload).save();
-      } else {
-        let ratingSum = ratingData.sum + Number(rating);
-        let ratingReviews = ratingData.noofreviews + 1;
-        const newRating = ratingSum / ratingReviews;
-
-        ratingData.sum = ratingSum;
-        ratingData.noofreviews = ratingReviews;
-        ratingData.rating = newRating;
-        await ratingData.save();
-      }
+    if (!deletedTransporter) {
+      return res.status(404).json({
+        success: false,
+        message: "Temporary transporter not found or unauthorized"
+      });
     }
+
+    console.log(`✅ Deleted temporary transporter: ${deletedTransporter.companyName} (${id})`);
 
     return res.status(200).json({
       success: true,
-      message: "Tied up company added successfully",
-      data: newDoc,
+      message: "Temporary transporter deleted successfully",
+      data: {
+        _id: deletedTransporter._id,
+        companyName: deletedTransporter.companyName
+      }
     });
-  } catch (err) {
-    console.error("Error in addTiedUpCompany:", err);
+  } catch (error) {
+    console.error("Error deleting temporary transporter:", error);
     return res.status(500).json({
       success: false,
-      message: "Server error: " + err.message,
+      message: "Server error while deleting temporary transporter",
+      error: error.message
+    });
+  }
+};
+
+export const addTiedUpCompany = async (req, res) => {
+  try {
+    console.log("=== AddTiedUpCompany Request ===");
+    console.log("Request body keys:", Object.keys(req.body));
+    console.log("Request file:", req.file ? req.file.originalname : "No file");
+
+    // Extract data from request - NEW FORMAT from AddVendor v2
+    const { customerID, companyName, vendorJson } = req.body;
+
+    // Validate required fields
+    if (!customerID || !companyName) {
+      return res.status(400).json({
+        success: false,
+        message: "customerID and companyName are required",
+      });
+    }
+
+    // Parse vendorJson - this contains all the vendor data
+    let vendorData;
+    try {
+      vendorData = typeof vendorJson === 'string' ? JSON.parse(vendorJson) : vendorJson;
+      console.log("Parsed vendorData:", JSON.stringify(vendorData, null, 2));
+    } catch (error) {
+      console.error("Error parsing vendorJson:", error);
+      return res.status(400).json({
+        success: false,
+        message: "Invalid vendorJson format. Must be valid JSON.",
+        error: error.message
+      });
+    }
+
+    // Parse the priceChart file if provided (Excel or JSON)
+    let priceChartFromFile = null;
+    if (req.file) {
+      try {
+        // Check if it's Excel or JSON
+        const fileExt = req.file.originalname?.split('.').pop()?.toLowerCase();
+
+        if (fileExt === 'json') {
+          // Handle JSON file
+          const jsonContent = req.file.buffer.toString('utf-8');
+          priceChartFromFile = JSON.parse(jsonContent);
+          console.log("Parsed JSON priceChart from file");
+        } else {
+          // Handle Excel file
+          const workbook = xlsx.read(req.file.buffer, { type: 'buffer' });
+          const sheetName = workbook.SheetNames[0];
+          const rows = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
+
+          priceChartFromFile = {};
+          rows.forEach(row => {
+            const fromPincode = String(row.fromPincode || row.FromPincode || row.from_pincode || '');
+            if (fromPincode) {
+              if (!priceChartFromFile[fromPincode]) {
+                priceChartFromFile[fromPincode] = {};
+              }
+              Object.keys(row).forEach(key => {
+                if (key !== 'fromPincode' && key !== 'FromPincode' && key !== 'from_pincode') {
+                  const zoneName = String(key).toUpperCase();
+                  const price = Number(row[key]) || 0;
+                  if (price > 0) {
+                    priceChartFromFile[fromPincode][zoneName] = price;
+                  }
+                }
+              });
+            }
+          });
+          console.log("Parsed Excel priceChart from file");
+        }
+      } catch (error) {
+        console.error("Error parsing priceChart file:", error);
+        // Don't fail - file is optional
+      }
+    }
+
+    // Prepare the complete vendor data for storage
+    const vendorDataToSave = {
+      customerID,
+      companyName: vendorData.companyName || companyName,
+      // Contact info
+      contactPersonName: vendorData.contactPersonName,
+      vendorPhoneNumber: vendorData.vendorPhoneNumber,
+      vendorEmailAddress: vendorData.vendorEmailAddress,
+      // Business details
+      gstin: vendorData.gstin,
+      legalCompanyName: vendorData.legalCompanyName,
+      displayName: vendorData.displayName,
+      subVendor: vendorData.subVendor,
+      vendorCode: vendorData.vendorCode,
+      // Additional contacts
+      primaryContactName: vendorData.primaryContactName,
+      primaryContactPhone: vendorData.primaryContactPhone,
+      primaryContactEmail: vendorData.primaryContactEmail,
+      // Address & location
+      address: vendorData.address,
+      geo: vendorData.geo || {},
+      // Transport configuration
+      transportMode: vendorData.transportMode,
+      volumetric: vendorData.volumetric || {},
+      // Charges object (with all 12 fields)
+      charges: vendorData.charges || {},
+      // Zone rates (key data for pricing)
+      zoneRates: vendorData.zoneRates || {},
+      // Metadata
+      sources: vendorData.sources || { createdFrom: 'AddVendor v2' },
+      status: vendorData.status || 'submitted',
+      // Legacy prices structure for backward compatibility
+      prices: {
+        priceRate: vendorData.charges || {},
+        priceChart: priceChartFromFile || vendorData.zoneRates || {},
+      }
+    };
+
+    console.log("Saving vendor data to temporary transporters...");
+
+    // Save to temporary transporters collection
+    const tempData = await new temporaryTransporterModel(vendorDataToSave).save();
+
+    console.log("✅ Vendor saved successfully with ID:", tempData._id);
+
+    return res.status(201).json({
+      success: true,
+      message: "Vendor data saved successfully for verification",
+      data: {
+        _id: tempData._id,
+        companyName: tempData.companyName,
+        status: tempData.status,
+        createdAt: tempData.createdAt
+      },
+    });
+  } catch (err) {
+    console.error("❌ Error in addTiedUpCompany:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Server error while saving vendor data",
+      error: err.message,
     });
   }
 };

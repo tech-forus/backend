@@ -1,5 +1,5 @@
 import express from 'express';
-import { addTiedUpCompany, calculatePrice, getAllTransporters, getPackingList, getTiedUpCompanies, getTransporters, getTrasnporterDetails, savePckingList, deletePackingList, getTemporaryTransporters } from '../controllers/transportController.js';
+import { addTiedUpCompany, calculatePrice, getAllTransporters, getPackingList, getTiedUpCompanies, getTransporters, getTrasnporterDetails, savePckingList, deletePackingList, getTemporaryTransporters, deleteTemporaryTransporter } from '../controllers/transportController.js';
 import multer from "multer";
 import { protect } from '../middleware/authMiddleware.js';
 import { addPrice, addTransporter, downloadTransporterTemplate, transporterLogin } from '../controllers/transporterAuth.js';
@@ -20,6 +20,7 @@ router.post("/auth/signin", transporterLogin);
 
 router.post('/calculate', protect, calculatePrice);
 router.get("/temporary", protect, getTemporaryTransporters);
+router.delete("/temporary/:id", protect, deleteTemporaryTransporter);
 router.post("/addtiedupcompanies", protect, upload.single('priceChart'), addTiedUpCompany);
 router.get("/gettiedupcompanies", protect, getTiedUpCompanies);
 router.get("/gettransporter", getTransporters);
