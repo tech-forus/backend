@@ -9,6 +9,7 @@ import adminRoute from "./routes/adminRoute.js";
 import authRoute from "./routes/authRoute.js";
 import transporterRoute from "./routes/transporterRoute.js";
 import biddingRoute from "./routes/biddingRoute.js";
+import geoRoute from "./routes/geoRoute.js";
 
 // FTL (Wheelseye) vendor routes
 import vendorRoute from "./routes/vendorRoute.js";
@@ -91,6 +92,7 @@ app.use("/api/auth", authRoute);
 app.use("/api/transporter", transporterRoute);
 app.use("/api/admin", adminRoute);
 app.use("/api/bidding", biddingRoute);
+app.use("/api/geo", geoRoute);
 app.use("/api/vendor", vendorRoute);
 app.use("/api/freight-rate", freightRateRoute);
 app.use("/api/wheelseye", wheelseyePricingRoute);
